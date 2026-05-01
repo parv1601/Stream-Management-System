@@ -3,6 +3,6 @@
         "user": "root",
         "unix_socket": "/var/run/mysqld/mysqld.sock",
         "database": "trafficdb",
-        "password": "Parv1601#"
+        "password": "your_passowrd"
     }
 }
