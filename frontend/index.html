@@ -157,36 +157,45 @@
     <div class="graph-side-panel" id="graph-panel">
         <div class="graph-panel-header">
             <div>
-                <div class="graph-panel-kicker">Output Buffer Graph</div>
+                <div class="graph-panel-kicker">Real-time Stream Analysis</div>
                 <h3 id="graph-title">Graph Builder</h3>
             </div>
             <button class="modal-close-btn" onclick="closeGraphPanel()">Close</button>
         </div>
         <div class="graph-controls">
             <div class="form-group">
-                <label>Query</label>
-                <select id="graph-query-id"></select>
+                <label>Attribute</label>
+                <select id="graph-attr">
+                    <option value="speed">Speed</option>
+                    <option value="occupancy">Occupancy</option>
+                    <option value="vehicle_count">Vehicle Count</option>
+                    <option value="event_count">Event Count</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Aggregator Function</label>
+                <select id="graph-agg">
+                    <option value="avg">AVG</option>
+                    <option value="min">MIN</option>
+                    <option value="max">MAX</option>
+                    <option value="sum">SUM</option>
+                    <option value="count">COUNT</option>
+                </select>
             </div>
             <div class="graph-control-grid">
                 <div class="form-group">
-                    <label>Filter Field</label>
-                    <input type="text" id="graph-filter-field" placeholder="road_id">
+                    <label>Road ID (Optional)</label>
+                    <input type="text" id="graph-road-id" placeholder="e.g. I101_R1">
                 </div>
                 <div class="form-group">
-                    <label>Filter Value</label>
-                    <input type="text" id="graph-filter-value" placeholder="I101_R1">
+                    <label>Intersection ID (Optional)</label>
+                    <input type="text" id="graph-is-id" placeholder="e.g. I101">
                 </div>
             </div>
-            <div class="graph-control-grid">
-                <div class="form-group">
-                    <label>Y Field</label>
-                    <input type="text" id="graph-y-field" placeholder="avg_speed">
-                </div>
-            </div>
-            <button class="graph-draw-btn" onclick="drawConfiguredGraph()">Draw Graph</button>
+            <button class="graph-draw-btn" onclick="drawGranularGraph()">Draw Graph</button>
         </div>
         <canvas id="graph-canvas" width="520" height="300"></canvas>
-        <div id="graph-empty-state" class="query-empty-state">Choose a query and graph fields.</div>
+        <div id="graph-empty-state" class="query-empty-state">Select attributes and filters to visualize per-second buffer data.</div>
     </div>
 
     <script src="/script.js?v=7"></script>

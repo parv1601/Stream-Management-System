@@ -21,6 +21,7 @@ DB_CONFIG = config_file['database']
 generator_process = None
 processor_process = None
 monitor_process = None
+updater_process = None
 
 BASE_PATH = os.path.dirname(os.path.abspath(__file__))
 DATA_FILES = (
@@ -119,7 +120,7 @@ def index():
 
 @app.route('/api/system/start', methods=['POST'])
 def start_system():
-    global generator_process, processor_process, monitor_process
+    global generator_process, processor_process, monitor_process, updater_process
     
     try:
         print("[DEBUG] Starting system...")
@@ -156,14 +157,14 @@ def start_system():
                 pass
             processor_process = None
 
-        if monitor_process:
+        if updater_process:
             try:
-                print(f"[DEBUG] Killing old monitor process (PID: {monitor_process.pid})")
-                monitor_process.kill()
-                monitor_process.wait(timeout=2)
+                print(f"[DEBUG] Killing old updater process (PID: {updater_process.pid})")
+                updater_process.kill()
+                updater_process.wait(timeout=2)
             except:
                 pass
-            monitor_process = None
+            updater_process = None
                 
         # Reset database
         conn = get_db_connection()
@@ -185,8 +186,8 @@ def start_system():
         clear_generated_input_files()
         
         # Start query processor
-        base_path = BASE_PATH
-        python_exec = os.path.join(base_path, 'myenv', 'bin', 'python3')
+        import sys
+        python_exec = sys.executable
         processor_process = subprocess.Popen(
             [python_exec, 'query_processor.py'],
             cwd=base_path,
@@ -229,11 +230,24 @@ def start_system():
         print(f"[DEBUG] Input monitor started with PID: {monitor_process.pid}")
         log_process_output(monitor_process, "InputMonitor")
         
+        # Start summary updater (materializes output_buffer to summary tables)
+        updater_process = subprocess.Popen(
+            [python_exec, 'summary_updater.py'],
+            cwd=base_path,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+            bufsize=1
+        )
+        print(f"[DEBUG] Summary updater started with PID: {updater_process.pid}")
+        log_process_output(updater_process, "SummaryUpdater")
+        
         # Check if processes started successfully
         time.sleep(0.5)
         gen_poll = generator_process.poll()
         proc_poll = processor_process.poll()
         mon_poll = monitor_process.poll()
+        upd_poll = updater_process.poll()
         
         if gen_poll is not None:
             try:
@@ -286,7 +300,7 @@ def update_active_sensors():
 
 @app.route('/api/system/stop', methods=['POST'])
 def stop_system():
-    global generator_process, processor_process, monitor_process
+    global generator_process, processor_process, monitor_process, updater_process
     
     try:
         print("[DEBUG] Stopping system...")
@@ -330,6 +344,19 @@ def stop_system():
             except Exception as e:
                 print(f"[DEBUG] Error killing monitor: {e}")
             monitor_process = None
+
+        if updater_process:
+            try:
+                print(f"[DEBUG] Killing updater process (PID: {updater_process.pid})")
+                updater_process.terminate()
+                try:
+                    updater_process.wait(timeout=2)
+                except:
+                    updater_process.kill()
+                    updater_process.wait(timeout=2)
+            except Exception as e:
+                print(f"[DEBUG] Error killing updater: {e}")
+            updater_process = None
         
         print("[DEBUG] System stopped successfully")
         return jsonify({'status': 'success', 'message': 'System stopped'})
@@ -340,7 +367,7 @@ def stop_system():
 @app.route('/api/system/reset', methods=['POST'])
 def reset_system():
     """Reset all streams and system state"""
-    global generator_process, processor_process, monitor_process
+    global generator_process, processor_process, monitor_process, updater_process
     
     try:
         print("[DEBUG] Resetting system...")
@@ -384,6 +411,19 @@ def reset_system():
             except Exception as e:
                 print(f"[DEBUG] Error killing monitor: {e}")
             monitor_process = None
+
+        if updater_process:
+            try:
+                print(f"[DEBUG] Killing updater process for reset (PID: {updater_process.pid})")
+                updater_process.terminate()
+                try:
+                    updater_process.wait(timeout=2)
+                except:
+                    updater_process.kill()
+                    updater_process.wait(timeout=2)
+            except Exception as e:
+                print(f"[DEBUG] Error killing updater: {e}")
+            updater_process = None
         
         # Reset database
         conn = get_db_connection()
@@ -958,6 +998,128 @@ def get_output_buffer_graph():
         })
     except Exception as e:
         print(f"[ERROR] Error building output buffer graph: {e}")
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+@app.route('/api/graphs/granular', methods=['GET'])
+def get_granular_graph():
+    """
+    Build graph points using granular output_buffer queries.
+    Calculates CUMULATIVE (Landmark) metrics by aggregating history.
+    """
+    try:
+        attr = request.args.get('attribute', 'speed')
+        agg = request.args.get('agg', 'avg')
+        road_id = request.args.get('road_id', '').strip()
+        intersection_id = request.args.get('intersection_id', '').strip()
+        window = int(request.args.get('window', 60))
+
+        level = "RD"
+        if intersection_id and not road_id:
+            level = "IS"
+        
+        attr_query_map = {
+            'speed': 'SPEED-PKT',
+            'occupancy': 'OCC-PKT',
+            'vehicle_count': 'VEH-PKT',
+            'event_count': 'EVT-PKT'
+        }
+        query_id = f"{level}-{attr_query_map.get(attr, 'SPEED-PKT')}"
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'status': 'error', 'message': 'Database connection failed'}), 500
+
+        cursor = conn.cursor(dictionary=True)
+        # Fetch ALL history for this query to calculate cumulative values
+        cursor.execute("""
+            SELECT ts, result FROM output_buffer 
+            WHERE query_id = %s 
+            ORDER BY ts ASC
+        """, (query_id,))
+        rows = cursor.fetchall()
+        cursor.close()
+        conn.close()
+
+        # Cumulative accumulators
+        c_sum = 0
+        c_count = 0
+        c_max = -1
+        c_min = 9999
+        
+        points = []
+        
+        for row in rows:
+            try:
+                data_list = json.loads(row['result'])
+                tick_found = False
+                tick_s = 0
+                tick_c = 0
+                tick_x = -1
+                tick_n = 9999
+                
+                for item in data_list:
+                    if road_id and item.get('road_id') != road_id: continue
+                    if intersection_id and item.get('intersection_id') != intersection_id: continue
+                    
+                    tick_found = True
+                    if attr == 'speed':
+                        tick_s += float(item.get('s_spd', 0))
+                        tick_x = max(tick_x, float(item.get('x_spd', -1)))
+                        tick_n = min(tick_n, float(item.get('n_spd', 9999)))
+                        tick_c += float(item.get('c_pkt', 0))
+                    elif attr == 'occupancy':
+                        tick_s += float(item.get('s_occ', 0))
+                        tick_x = max(tick_x, float(item.get('x_occ', -1)))
+                        tick_n = min(tick_n, float(item.get('n_occ', 9999)))
+                        tick_c += float(item.get('c_pkt', 0))
+                    elif attr == 'vehicle_count':
+                        val_v = float(item.get('s_veh', 0))
+                        tick_s += val_v
+                        tick_x = max(tick_x, val_v)
+                        tick_n = min(tick_n, val_v)
+                        tick_c += 1 
+                    elif attr == 'event_count':
+                        val_e = float(item.get('c_evt', 0))
+                        tick_s += val_e
+                        tick_x = max(tick_x, val_e)
+                        tick_n = min(tick_n, val_e)
+                        tick_c += 1 
+
+                if tick_found:
+                    # Update global cumulative state
+                    c_sum += tick_s
+                    c_count += tick_c
+                    c_max = max(c_max, tick_x)
+                    c_min = min(c_min, tick_n)
+                    
+                    # Determine the point value based on cumulative state
+                    val = 0
+                    if agg == 'sum': val = c_sum
+                    elif agg == 'max': val = c_max
+                    elif agg == 'min': val = c_min
+                    elif agg == 'count': 
+                        # For vehicle and event counts, 'count' should return the cumulative sum (total count)
+                        if attr == 'vehicle_count' or attr == 'event_count':
+                            val = c_sum
+                        else:
+                            val = c_count
+                    elif agg == 'avg': val = c_sum / c_count if c_count > 0 else 0
+                    
+                    points.append({'ts': row['ts'], 'value': float(val)})
+            except:
+                continue
+
+        # Slice to window
+        if points:
+            max_ts = points[-1]['ts']
+            points = [p for p in points if p['ts'] >= (max_ts - window)]
+
+        return jsonify({
+            'status': 'success',
+            'points': points,
+            'label': f"Global {agg.upper()}({attr}) for {road_id or intersection_id or 'All'}"
+        })
+    except Exception as e:
         return jsonify({'status': 'error', 'message': str(e)}), 500
 
 @app.route('/api/queries/<query_id>', methods=['DELETE'])

@@ -49,7 +49,9 @@ class QueryProcessor:
                 print(f"[DEBUG] [{current_tick}] Executing {qid}: {q['description']}")
                 
                 try:
-                    self.cursor.execute(sql)
+                    # Replace placeholder to allow querying exactly the current tick's data
+                    sql_to_run = sql.replace('{CURRENT_TICK}', str(current_tick))
+                    self.cursor.execute(sql_to_run)
                     results = self.cursor.fetchall()
 
                     if results:

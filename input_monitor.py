@@ -28,12 +28,12 @@ class InputMonitor:
             print(f"Error connecting to database. Make sure MySQL is running. {e}")
             print("Running in simulation mode (printing queries).")
 
-    def update_tick(self):
+    def update_tick(self, tick_value):
         if not self.conn:
             return
-        # Increment system tick by 1 each time we process a new XML batch.
-        query = "UPDATE system_tick SET current_tick = current_tick + 1 WHERE id = 1"
-        self.cursor.execute(query)
+        # Set system tick to the logical timestamp of the data we just processed
+        query = "UPDATE system_tick SET current_tick = %s WHERE id = 1"
+        self.cursor.execute(query, (tick_value,))
         self.conn.commit()
 
     def validate_xml(self, xml_path, xsd_path):
@@ -293,8 +293,11 @@ class InputMonitor:
             
         root = tree.getroot()
         inserted_count = 0
+        max_ts = 0
         
         for event in root.findall('sensor_event'):
+            event_ts = int(event.find('ts').text)
+            max_ts = max(max_ts, event_ts)
             data = {
                 'pkt_id': event.find('pkt_id').text,
                 'intersection_id': event.find('intersection_id').text,
@@ -303,7 +306,7 @@ class InputMonitor:
                 'vehicle_count': int(event.find('vehicle_count').text),
                 'avg_speed': float(event.find('avg_speed').text),
                 'occupancy': float(event.find('occupancy').text),
-                'ts': int(event.find('ts').text)
+                'ts': event_ts
             }
             
             if self.conn:
@@ -321,7 +324,7 @@ class InputMonitor:
                 print(f"[InputMonitor] INSERT sensor_stream: {data}")
         
         if inserted_count > 0:
-            self.update_tick()
+            self.update_tick(max_ts)
             self.maintain_window('sensor_stream')
 
         print(f"[InputMonitor] Inserted {inserted_count} sensor events")
@@ -357,15 +360,18 @@ class InputMonitor:
             
         root = tree.getroot()
         inserted_count = 0
+        max_ts = 0
         
         for event in root.findall('event'):
+            event_ts = int(event.find('ts').text)
+            max_ts = max(max_ts, event_ts)
             data = {
                 'event_id': event.find('event_id').text,
                 'event_type': event.find('event_type').text,
                 'intersection_id': event.find('intersection_id').text,
                 'road_id': event.find('road_id').text,
                 'priority': int(event.find('priority').text),
-                'ts': int(event.find('ts').text)
+                'ts': event_ts
             }
             
             if self.conn:
@@ -380,7 +386,7 @@ class InputMonitor:
                 print(f"INSERT event_stream: {data}")
 
         if inserted_count > 0:
-            self.update_tick()
+            self.update_tick(max_ts)
             self.maintain_window('event_stream')
 
         print(f"[InputMonitor] Inserted {inserted_count} events")
@@ -416,15 +422,18 @@ class InputMonitor:
             
         root = tree.getroot()
         inserted_count = 0
+        max_ts = 0
         
         for event in root.findall('command'):
+            event_ts = int(event.find('ts').text)
+            max_ts = max(max_ts, event_ts)
             data = {
                 'cmd_id': event.find('cmd_id').text,
                 'signal_id': event.find('signal_id').text,
                 'action': event.find('action').text,
                 'duration': int(event.find('duration').text),
                 'reason': event.find('reason').text,
-                'ts': int(event.find('ts').text)
+                'ts': event_ts
             }
             
             if self.conn:
@@ -439,7 +448,7 @@ class InputMonitor:
                 print(f"INSERT command_stream: {data}")
 
         if inserted_count > 0:
-            self.update_tick()
+            self.update_tick(max_ts)
             self.maintain_window('command_stream')
 
         print(f"[InputMonitor] Inserted {inserted_count} commands")

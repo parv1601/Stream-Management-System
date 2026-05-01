@@ -43,7 +43,7 @@
         </attributes>
         <window>
             <windowType>Sliding</windowType>
-            <size>1</size>
+            <size>5</size>
             <slideVelocity>10</slideVelocity>
             <unit>seconds</unit>
         </window>

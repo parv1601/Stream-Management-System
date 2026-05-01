@@ -692,7 +692,6 @@ async function updateQuery(queryId) {
 
 async function openGraphPanel() {
     document.getElementById('graph-panel').classList.add('active');
-    await loadGraphQueryOptions();
 }
 
 function closeGraphPanel() {
@@ -704,70 +703,34 @@ function closeGraphPanel() {
     }
 }
 
-async function loadGraphQueryOptions() {
-    const select = document.getElementById('graph-query-id');
-    if (!select) return;
+async function drawGranularGraph() {
+    const attr = document.getElementById('graph-attr').value;
+    const agg = document.getElementById('graph-agg').value;
+    const roadId = document.getElementById('graph-road-id').value.trim();
+    const isId = document.getElementById('graph-is-id').value.trim();
 
-    try {
-        const response = await fetch('/api/queries');
-        const data = await response.json();
-        const queries = data.queries || [];
-
-        if (!queries.length) {
-            select.innerHTML = '<option value="">No queries available</option>';
-            return;
-        }
-
-        select.innerHTML = queries.map(query =>
-            `<option value="${escapeHtml(query.query_id)}">${escapeHtml(query.query_id)}</option>`
-        ).join('');
-    } catch (err) {
-        console.error('[loadGraphQueryOptions] Error:', err);
-        select.innerHTML = '<option value="">Failed to load queries</option>';
-    }
-}
-
-async function drawConfiguredGraph() {
-    const queryId = document.getElementById('graph-query-id').value;
-    const filterField = document.getElementById('graph-filter-field').value.trim();
-    const filterValue = document.getElementById('graph-filter-value').value.trim();
-    const yField = document.getElementById('graph-y-field').value.trim();
-
-    if (!queryId) {
-        showGraphMessage('Select a query first.');
-        return;
-    }
-    if (!yField) {
-        showGraphMessage('Enter the output field to plot on the y-axis.');
-        return;
-    }
-    if (filterField && !filterValue) {
-        showGraphMessage('Enter a filter value or clear the filter field.');
-        return;
-    }
-
-    activeGraphConfig = { queryId, filterField, filterValue, yField };
-    await refreshConfiguredGraph();
+    activeGraphConfig = { attr, agg, roadId, isId };
+    await refreshGranularGraph();
 
     if (graphRefreshInterval) {
         clearInterval(graphRefreshInterval);
     }
-    graphRefreshInterval = setInterval(refreshConfiguredGraph, 5000);
+    graphRefreshInterval = setInterval(refreshGranularGraph, 2000); 
 }
 
-async function refreshConfiguredGraph() {
+async function refreshGranularGraph() {
     if (!activeGraphConfig) return;
 
     const params = new URLSearchParams({
-        query_id: activeGraphConfig.queryId,
-        y_field: activeGraphConfig.yField,
-        filter_field: activeGraphConfig.filterField,
-        filter_value: activeGraphConfig.filterValue,
+        attribute: activeGraphConfig.attr,
+        agg: activeGraphConfig.agg,
+        road_id: activeGraphConfig.roadId,
+        intersection_id: activeGraphConfig.isId,
         window: '60'
     });
 
     try {
-        const response = await fetch(`/api/graphs/output-buffer?${params.toString()}`);
+        const response = await fetch(`/api/graphs/granular?${params.toString()}`);
         const data = await response.json();
 
         if (!response.ok) {
@@ -775,11 +738,10 @@ async function refreshConfiguredGraph() {
             return;
         }
 
-        const filterLabel = data.filter_field ? ` where ${data.filter_field}=${data.filter_value}` : '';
-        document.getElementById('graph-title').textContent = `${data.y_field}${filterLabel}`;
-        drawOutputGraph(data.points || [], data.y_field);
+        document.getElementById('graph-title').textContent = data.label || 'Granular Graph';
+        drawOutputGraph(data.points || [], activeGraphConfig.attr);
     } catch (err) {
-        console.error('[refreshConfiguredGraph] Error:', err);
+        console.error('[refreshGranularGraph] Error:', err);
         showGraphMessage('Error loading graph data');
     }
 }
@@ -884,11 +846,42 @@ async function deleteQuery(queryId) {
 }
 
 
+function updateAggregatorOptions() {
+    const attr = document.getElementById('graph-attr').value;
+    const aggSelect = document.getElementById('graph-agg');
+    const currentAgg = aggSelect.value;
+    
+    if (attr === 'speed' || attr === 'occupancy') {
+        aggSelect.innerHTML = `
+            <option value="avg">AVG</option>
+            <option value="min">MIN</option>
+            <option value="max">MAX</option>
+            <option value="sum">SUM</option>
+            <option value="count">COUNT</option>
+        `;
+        // Try to restore previous value if it exists in the new list
+        if (['avg', 'min', 'max', 'sum', 'count'].includes(currentAgg)) {
+            aggSelect.value = currentAgg;
+        }
+    } else {
+        aggSelect.innerHTML = `
+            <option value="count">COUNT</option>
+        `;
+        aggSelect.value = 'count';
+    }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.panel').forEach(makePanelDraggable);
     window.addEventListener('resize', drawConnections);
     
-    if (typeof init === 'function') init(); // keep existing init if present
+    const attrSelect = document.getElementById('graph-attr');
+    if (attrSelect) {
+        attrSelect.addEventListener('change', updateAggregatorOptions);
+        updateAggregatorOptions(); // Initial set
+    }
+    
+    if (typeof init === 'function') init(); 
     loadSensors();
     updateActiveSensorsConf();
     drawConnections();
