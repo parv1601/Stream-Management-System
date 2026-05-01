@@ -96,7 +96,7 @@ def generate_command_xml(file_path, base_ts, start_id):
 
 
 if __name__ == "__main__":
-    base_path = '/home/parv/sem6/DM/dm-project'
+    base_path = '.'
     data_dir = os.path.join(base_path, 'data')
     
     sensor_file = os.path.join(data_dir, 'dummy_sensor.xml')

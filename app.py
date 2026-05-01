@@ -869,7 +869,6 @@ def get_output_buffer_graph():
         y_field = request.args.get('y_field', '').strip()
         filter_field = request.args.get('filter_field', '').strip()
         filter_value = request.args.get('filter_value', '').strip()
-        aggregate = request.args.get('aggregate', 'avg').strip().lower()
 
         try:
             window = int(request.args.get('window', 60))
@@ -882,8 +881,6 @@ def get_output_buffer_graph():
             return jsonify({'status': 'error', 'message': 'y_field is required'}), 400
         if window <= 0:
             window = 60
-        if aggregate not in {'avg', 'sum', 'count', 'min', 'max'}:
-            return jsonify({'status': 'error', 'message': 'aggregate must be avg, sum, count, min, or max'}), 400
 
         conn = get_db_connection()
         if not conn:
@@ -903,7 +900,6 @@ def get_output_buffer_graph():
                 'y_field': y_field,
                 'filter_field': filter_field,
                 'filter_value': filter_value,
-                'aggregate': aggregate,
                 'window': window,
                 'points': [],
                 'fields': []
@@ -924,7 +920,7 @@ def get_output_buffer_graph():
         conn.close()
 
         fields = set()
-        by_ts = {}
+        points = []
         for row in rows:
             try:
                 parsed = json.loads(row['result'])
@@ -943,33 +939,12 @@ def get_output_buffer_graph():
                 if filter_field and str(item.get(filter_field, '')) != filter_value:
                     continue
 
-                if aggregate == 'count':
-                    by_ts.setdefault(row['ts'], []).append(1.0)
-                    continue
-
                 if y_field not in item:
                     continue
                 try:
-                    by_ts.setdefault(row['ts'], []).append(float(item[y_field]))
+                    points.append({'ts': row['ts'], 'value': float(item[y_field])})
                 except (TypeError, ValueError):
                     continue
-
-        points = []
-        for ts in sorted(by_ts.keys()):
-            values = by_ts[ts]
-            if not values:
-                continue
-            if aggregate == 'sum':
-                value = sum(values)
-            elif aggregate == 'count':
-                value = len(values)
-            elif aggregate == 'min':
-                value = min(values)
-            elif aggregate == 'max':
-                value = max(values)
-            else:
-                value = sum(values) / len(values)
-            points.append({'ts': ts, 'value': value})
 
         return jsonify({
             'status': 'success',
@@ -977,7 +952,6 @@ def get_output_buffer_graph():
             'y_field': y_field,
             'filter_field': filter_field,
             'filter_value': filter_value,
-            'aggregate': aggregate,
             'window': window,
             'points': points,
             'fields': sorted(fields)

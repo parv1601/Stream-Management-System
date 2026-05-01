@@ -475,7 +475,7 @@ if __name__ == "__main__":
         config_file = json.load(f)
     DB_CONFIG = config_file['database']
 
-    base_path = '/home/parv/sem6/DM/dm-project'
+    base_path = '.'
     traffic_config = os.path.join(base_path, 'configs', 'traffic.xml')
     data_dir = os.path.join(base_path, 'data')
 

@@ -732,7 +732,6 @@ async function drawConfiguredGraph() {
     const filterField = document.getElementById('graph-filter-field').value.trim();
     const filterValue = document.getElementById('graph-filter-value').value.trim();
     const yField = document.getElementById('graph-y-field').value.trim();
-    const aggregate = document.getElementById('graph-aggregate').value;
 
     if (!queryId) {
         showGraphMessage('Select a query first.');
@@ -747,7 +746,7 @@ async function drawConfiguredGraph() {
         return;
     }
 
-    activeGraphConfig = { queryId, filterField, filterValue, yField, aggregate };
+    activeGraphConfig = { queryId, filterField, filterValue, yField };
     await refreshConfiguredGraph();
 
     if (graphRefreshInterval) {
@@ -764,7 +763,6 @@ async function refreshConfiguredGraph() {
         y_field: activeGraphConfig.yField,
         filter_field: activeGraphConfig.filterField,
         filter_value: activeGraphConfig.filterValue,
-        aggregate: activeGraphConfig.aggregate,
         window: '60'
     });
 
@@ -778,8 +776,8 @@ async function refreshConfiguredGraph() {
         }
 
         const filterLabel = data.filter_field ? ` where ${data.filter_field}=${data.filter_value}` : '';
-        document.getElementById('graph-title').textContent = `${data.aggregate}(${data.y_field})${filterLabel}`;
-        drawOutputGraph(data.points || [], `${data.aggregate}(${data.y_field})`);
+        document.getElementById('graph-title').textContent = `${data.y_field}${filterLabel}`;
+        drawOutputGraph(data.points || [], data.y_field);
     } catch (err) {
         console.error('[refreshConfiguredGraph] Error:', err);
         showGraphMessage('Error loading graph data');
