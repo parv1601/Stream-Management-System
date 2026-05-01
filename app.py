@@ -190,7 +190,7 @@ def start_system():
         python_exec = sys.executable
         processor_process = subprocess.Popen(
             [python_exec, 'query_processor.py'],
-            cwd=base_path,
+            cwd=BASE_PATH,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             universal_newlines=True,
@@ -205,7 +205,7 @@ def start_system():
         # Start input generator
         generator_process = subprocess.Popen(
             [python_exec, 'input_generator.py'],
-            cwd=base_path,
+            cwd=BASE_PATH,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             universal_newlines=True,
@@ -220,7 +220,7 @@ def start_system():
         # Start input monitor (watches and processes XML files)
         monitor_process = subprocess.Popen(
             [python_exec, 'input_monitor.py'],
-            cwd=base_path,
+            cwd=BASE_PATH,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             universal_newlines=True,
@@ -233,7 +233,7 @@ def start_system():
         # Start summary updater (materializes output_buffer to summary tables)
         updater_process = subprocess.Popen(
             [python_exec, 'summary_updater.py'],
-            cwd=base_path,
+            cwd=BASE_PATH,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             universal_newlines=True,
