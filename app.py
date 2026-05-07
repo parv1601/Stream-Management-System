@@ -8,6 +8,7 @@ import time
 import psutil
 import os
 import xml.etree.ElementTree as ET
+from query_builder import QueryConfigError, build_sql
 
 app = Flask(__name__, template_folder='frontend', static_folder='frontend', static_url_path='')
 CORS(app)
@@ -34,6 +35,150 @@ STREAM_NS = 'http://sdms/stream'
 WINDOW_TYPES = {'Sliding', 'Tumbling', 'Landmark'}
 WINDOW_UNITS = {'seconds', 'packets', 'events', ''}
 
+QUERY_SOURCES = {
+    'sensor_stream': ['pkt_id', 'intersection_id', 'road_id', 'signal_id', 'vehicle_count', 'avg_speed', 'occupancy', 'ts'],
+    'event_stream': ['event_id', 'event_type', 'intersection_id', 'road_id', 'priority', 'ts'],
+    'command_stream': ['cmd_id', 'signal_id', 'action', 'duration', 'reason', 'ts'],
+}
+
+DEFAULT_QUERY_DEFINITIONS = [
+    {
+        'query_id': 'RD-SPEED-PKT',
+        'description': 'Cumulative speed aggregates by road',
+        'frequency_sec': 1,
+        'query_config': {
+            'query_id': 'RD-SPEED-PKT',
+            'source': 'sensor_stream',
+            'filter': {'field': 'ts', 'operator': '=', 'value': '{CURRENT_TICK}'},
+            'group_by': ['road_id', 'intersection_id'],
+            'aggregations': [
+                {'name': 's_spd', 'operation': 'sum', 'field': 'avg_speed'},
+                {'name': 'x_spd', 'operation': 'max', 'field': 'avg_speed'},
+                {'name': 'n_spd', 'operation': 'min', 'field': 'avg_speed'},
+                {'name': 'c_pkt', 'operation': 'count', 'field': '*'}
+            ]
+        }
+    },
+    {
+        'query_id': 'RD-OCC-PKT',
+        'description': 'Cumulative occupancy aggregates by road',
+        'frequency_sec': 1,
+        'query_config': {
+            'query_id': 'RD-OCC-PKT',
+            'source': 'sensor_stream',
+            'filter': {'field': 'ts', 'operator': '=', 'value': '{CURRENT_TICK}'},
+            'group_by': ['road_id', 'intersection_id'],
+            'aggregations': [
+                {'name': 's_occ', 'operation': 'sum', 'field': 'occupancy'},
+                {'name': 'x_occ', 'operation': 'max', 'field': 'occupancy'},
+                {'name': 'n_occ', 'operation': 'min', 'field': 'occupancy'},
+                {'name': 'c_pkt', 'operation': 'count', 'field': '*'}
+            ]
+        }
+    },
+    {
+        'query_id': 'RD-VEH-PKT',
+        'description': 'Cumulative vehicle count totals by road',
+        'frequency_sec': 1,
+        'query_config': {
+            'query_id': 'RD-VEH-PKT',
+            'source': 'sensor_stream',
+            'filter': {'field': 'ts', 'operator': '=', 'value': '{CURRENT_TICK}'},
+            'group_by': ['road_id', 'intersection_id'],
+            'aggregations': [
+                {'name': 's_veh', 'operation': 'sum', 'field': 'vehicle_count'}
+            ]
+        }
+    },
+    {
+        'query_id': 'IS-SPEED-PKT',
+        'description': 'Cumulative speed aggregates by intersection',
+        'frequency_sec': 1,
+        'query_config': {
+            'query_id': 'IS-SPEED-PKT',
+            'source': 'sensor_stream',
+            'filter': {'field': 'ts', 'operator': '=', 'value': '{CURRENT_TICK}'},
+            'group_by': ['intersection_id'],
+            'aggregations': [
+                {'name': 's_spd', 'operation': 'sum', 'field': 'avg_speed'},
+                {'name': 'x_spd', 'operation': 'max', 'field': 'avg_speed'},
+                {'name': 'n_spd', 'operation': 'min', 'field': 'avg_speed'},
+                {'name': 'c_pkt', 'operation': 'count', 'field': '*'}
+            ]
+        }
+    },
+    {
+        'query_id': 'IS-OCC-PKT',
+        'description': 'Cumulative occupancy aggregates by intersection',
+        'frequency_sec': 1,
+        'query_config': {
+            'query_id': 'IS-OCC-PKT',
+            'source': 'sensor_stream',
+            'filter': {'field': 'ts', 'operator': '=', 'value': '{CURRENT_TICK}'},
+            'group_by': ['intersection_id'],
+            'aggregations': [
+                {'name': 's_occ', 'operation': 'sum', 'field': 'occupancy'},
+                {'name': 'x_occ', 'operation': 'max', 'field': 'occupancy'},
+                {'name': 'n_occ', 'operation': 'min', 'field': 'occupancy'},
+                {'name': 'c_pkt', 'operation': 'count', 'field': '*'}
+            ]
+        }
+    },
+    {
+        'query_id': 'IS-VEH-PKT',
+        'description': 'Cumulative vehicle count totals by intersection',
+        'frequency_sec': 1,
+        'query_config': {
+            'query_id': 'IS-VEH-PKT',
+            'source': 'sensor_stream',
+            'filter': {'field': 'ts', 'operator': '=', 'value': '{CURRENT_TICK}'},
+            'group_by': ['intersection_id'],
+            'aggregations': [
+                {'name': 's_veh', 'operation': 'sum', 'field': 'vehicle_count'}
+            ]
+        }
+    },
+    {
+        'query_id': 'RD-EVT-PKT',
+        'description': 'Cumulative event counts by road and event type',
+        'frequency_sec': 1,
+        'query_config': {
+            'query_id': 'RD-EVT-PKT',
+            'source': 'event_stream',
+            'filter': {'field': 'ts', 'operator': '=', 'value': '{CURRENT_TICK}'},
+            'group_by': ['road_id', 'intersection_id', 'event_type'],
+            'aggregations': [{'name': 'c_evt', 'operation': 'count', 'field': '*'}]
+        }
+    },
+    {
+        'query_id': 'IS-EVT-PKT',
+        'description': 'Cumulative event counts by intersection and event type',
+        'frequency_sec': 1,
+        'query_config': {
+            'query_id': 'IS-EVT-PKT',
+            'source': 'event_stream',
+            'filter': {'field': 'ts', 'operator': '=', 'value': '{CURRENT_TICK}'},
+            'group_by': ['intersection_id', 'event_type'],
+            'aggregations': [{'name': 'c_evt', 'operation': 'count', 'field': '*'}]
+        }
+    }
+]
+
+def normalize_query_config(query_id, data):
+    query_config = data.get('query_config')
+    if not isinstance(query_config, dict):
+        query_config = {
+            'query_id': query_id,
+            'source': data.get('source'),
+            'filter': data.get('filter') or {'field': 'ts', 'operator': '=', 'value': '{CURRENT_TICK}'},
+            'group_by': data.get('group_by') or [],
+            'aggregations': data.get('aggregations') or []
+        }
+
+    query_config['query_id'] = query_id
+    build_sql(query_config, 0)
+    return query_config
+
 def log_process_output(process, name):
     """Continuously log process output in background"""
     def log_stream(stream, prefix):
@@ -51,6 +196,58 @@ def get_db_connection():
         return mysql.connector.connect(**DB_CONFIG)
     except:
         return None
+
+def ensure_query_repository_schema(conn):
+    """Upgrade existing databases from query_sql to query_config without a full rebuild."""
+    cursor = conn.cursor(dictionary=True)
+    cursor.execute("SHOW COLUMNS FROM query_repository")
+    columns = {row['Field'] for row in cursor.fetchall()}
+
+    if 'query_config' not in columns:
+        cursor.execute("ALTER TABLE query_repository ADD COLUMN query_config JSON AFTER description")
+        print("[DEBUG] Added query_repository.query_config column")
+
+    cursor.close()
+    conn.commit()
+
+def ensure_default_query_configs(conn):
+    ensure_query_repository_schema(conn)
+    cursor = conn.cursor()
+    for item in DEFAULT_QUERY_DEFINITIONS:
+        cursor.execute(
+            """
+            INSERT INTO query_repository (query_id, description, query_config, frequency_sec, last_run)
+            VALUES (%s, %s, %s, %s, 0)
+            ON DUPLICATE KEY UPDATE
+                description = COALESCE(NULLIF(description, ''), VALUES(description)),
+                query_config = COALESCE(query_config, VALUES(query_config)),
+                frequency_sec = COALESCE(frequency_sec, VALUES(frequency_sec))
+            """,
+            (
+                item['query_id'],
+                item['description'],
+                json.dumps(item['query_config']),
+                item['frequency_sec']
+            )
+        )
+    cursor.close()
+    conn.commit()
+
+def ensure_summary_state_schema(conn):
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS summary_updater_state (
+            id INT PRIMARY KEY,
+            last_processed_buffer_id INT DEFAULT 0
+        )
+    """)
+    cursor.execute("""
+        INSERT INTO summary_updater_state (id, last_processed_buffer_id)
+        VALUES (1, 0)
+        ON DUPLICATE KEY UPDATE last_processed_buffer_id = last_processed_buffer_id
+    """)
+    cursor.close()
+    conn.commit()
 
 def clear_generated_input_files():
     """Remove generated XML batches so reset/start cannot re-import stale stream data."""
@@ -169,15 +366,20 @@ def start_system():
         # Reset database
         conn = get_db_connection()
         if conn:
+            ensure_default_query_configs(conn)
+            ensure_summary_state_schema(conn)
             cursor = conn.cursor()
             cursor.execute("TRUNCATE TABLE sensor_stream")
             cursor.execute("TRUNCATE TABLE event_stream")
             cursor.execute("TRUNCATE TABLE command_stream")
             cursor.execute("TRUNCATE TABLE output_buffer")
+            cursor.execute("TRUNCATE TABLE summary_road_metrics")
+            cursor.execute("TRUNCATE TABLE summary_event_counts")
             # Ensure system_tick row exists and reset to 0
             cursor.execute("DELETE FROM system_tick WHERE id = 1")
             cursor.execute("INSERT INTO system_tick (id, current_tick) VALUES (1, 0)")
             cursor.execute("UPDATE query_repository SET last_run = 0")
+            cursor.execute("UPDATE summary_updater_state SET last_processed_buffer_id = 0 WHERE id = 1")
             conn.commit()
             cursor.close()
             conn.close()
@@ -428,15 +630,20 @@ def reset_system():
         # Reset database
         conn = get_db_connection()
         if conn:
+            ensure_default_query_configs(conn)
+            ensure_summary_state_schema(conn)
             cursor = conn.cursor()
             cursor.execute("TRUNCATE TABLE sensor_stream")
             cursor.execute("TRUNCATE TABLE event_stream")
             cursor.execute("TRUNCATE TABLE command_stream")
             cursor.execute("TRUNCATE TABLE output_buffer")
+            cursor.execute("TRUNCATE TABLE summary_road_metrics")
+            cursor.execute("TRUNCATE TABLE summary_event_counts")
             # Ensure system_tick row exists and reset to 0
             cursor.execute("DELETE FROM system_tick WHERE id = 1")
             cursor.execute("INSERT INTO system_tick (id, current_tick) VALUES (1, 0)")
             cursor.execute("UPDATE query_repository SET last_run = 0")
+            cursor.execute("UPDATE summary_updater_state SET last_processed_buffer_id = 0 WHERE id = 1")
             conn.commit()
             cursor.close()
             conn.close()
@@ -676,8 +883,7 @@ def get_output_buffer():
         cursor.execute("""
             SELECT id, query_id, ts, result 
             FROM output_buffer 
-            ORDER BY ts DESC, id DESC 
-            LIMIT 20
+            ORDER BY ts ASC, id ASC
         """)
         results = cursor.fetchall()
         
@@ -809,10 +1015,14 @@ def get_all_queries():
         conn = get_db_connection()
         if not conn:
             return jsonify({'queries': [], 'error': 'Database connection failed'}), 500
+        ensure_default_query_configs(conn)
         
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT query_id, description, query_sql, frequency_sec FROM query_repository ORDER BY query_id")
+        cursor.execute("SELECT query_id, description, query_config, frequency_sec FROM query_repository ORDER BY query_id")
         queries = cursor.fetchall()
+        for query in queries:
+            if query.get('query_config') and isinstance(query['query_config'], str):
+                query['query_config'] = json.loads(query['query_config'])
         cursor.close()
         conn.close()
         
@@ -822,27 +1032,42 @@ def get_all_queries():
         print(f"[ERROR] Error retrieving queries: {e}")
         return jsonify({'queries': [], 'error': str(e)}), 500
 
+@app.route('/api/queries/metadata', methods=['GET'])
+def get_query_metadata():
+    return jsonify({
+        'sources': [{'name': name, 'fields': fields} for name, fields in QUERY_SOURCES.items()],
+        'operations': ['sum', 'count', 'avg', 'min', 'max'],
+        'operators': ['=', '!=', '<>', '>', '>=', '<', '<=']
+    })
+
 @app.route('/api/queries', methods=['POST'])
 def add_query():
     """Add a new query to query_repository"""
     try:
-        data = request.json
+        data = request.json or {}
         query_id = data.get('query_id', '').strip()
         description = data.get('description', '').strip()
-        query_sql = data.get('query_sql', '').strip()
         frequency_sec = int(data.get('frequency_sec', 30))
         
-        if not query_id or not query_sql:
-            return jsonify({'status': 'error', 'message': 'query_id and query_sql are required'}), 400
+        if not query_id:
+            return jsonify({'status': 'error', 'message': 'query_id is required'}), 400
+        if frequency_sec <= 0:
+            return jsonify({'status': 'error', 'message': 'frequency_sec must be greater than 0'}), 400
+
+        try:
+            query_config = normalize_query_config(query_id, data)
+        except QueryConfigError as e:
+            return jsonify({'status': 'error', 'message': str(e)}), 400
         
         conn = get_db_connection()
         if not conn:
             return jsonify({'status': 'error', 'message': 'Database connection failed'}), 500
+        ensure_query_repository_schema(conn)
         
         cursor = conn.cursor()
         cursor.execute(
-            "INSERT INTO query_repository (query_id, description, query_sql, frequency_sec, last_run) VALUES (%s, %s, %s, %s, 0)",
-            (query_id, description, query_sql, frequency_sec)
+            "INSERT INTO query_repository (query_id, description, query_config, frequency_sec, last_run) VALUES (%s, %s, %s, %s, 0)",
+            (query_id, description, json.dumps(query_config), frequency_sec)
         )
         conn.commit()
         cursor.close()
@@ -860,30 +1085,32 @@ def update_query(query_id):
     try:
         data = request.json or {}
         description = data.get('description', '').strip()
-        query_sql = data.get('query_sql', '').strip()
 
         try:
             frequency_sec = int(data.get('frequency_sec', 30))
         except (TypeError, ValueError):
             return jsonify({'status': 'error', 'message': 'frequency_sec must be a number'}), 400
 
-        if not query_sql:
-            return jsonify({'status': 'error', 'message': 'query_sql is required'}), 400
         if frequency_sec <= 0:
             return jsonify({'status': 'error', 'message': 'frequency_sec must be greater than 0'}), 400
+        try:
+            query_config = normalize_query_config(query_id, data)
+        except QueryConfigError as e:
+            return jsonify({'status': 'error', 'message': str(e)}), 400
 
         conn = get_db_connection()
         if not conn:
             return jsonify({'status': 'error', 'message': 'Database connection failed'}), 500
+        ensure_query_repository_schema(conn)
 
         cursor = conn.cursor()
         cursor.execute(
             """
             UPDATE query_repository
-            SET description = %s, query_sql = %s, frequency_sec = %s, last_run = 0
+            SET description = %s, query_config = %s, frequency_sec = %s, last_run = 0
             WHERE query_id = %s
             """,
-            (description, query_sql, frequency_sec, query_id)
+            (description, json.dumps(query_config), frequency_sec, query_id)
         )
         conn.commit()
 
@@ -1003,8 +1230,8 @@ def get_output_buffer_graph():
 @app.route('/api/graphs/granular', methods=['GET'])
 def get_granular_graph():
     """
-    Build graph points using granular output_buffer queries.
-    Calculates CUMULATIVE (Landmark) metrics by aggregating history.
+    Build graph points using final aggregate values already stored in output_buffer.
+    The graph layer intentionally does not recompute aggregates.
     """
     try:
         attr = request.args.get('attribute', 'speed')
@@ -1024,89 +1251,105 @@ def get_granular_graph():
             'event_count': 'EVT-PKT'
         }
         query_id = f"{level}-{attr_query_map.get(attr, 'SPEED-PKT')}"
+
+        stored_field_map = {
+            'speed': {
+                'avg': 'avg_speed',
+                'sum': 's_spd',
+                'max': 'x_spd',
+                'min': 'n_spd',
+                'count': 'c_pkt',
+            },
+            'occupancy': {
+                'avg': 'avg_occupancy',
+                'sum': 's_occ',
+                'max': 'x_occ',
+                'min': 'n_occ',
+                'count': 'c_pkt',
+            },
+            'vehicle_count': {
+                'avg': 's_veh',
+                'sum': 's_veh',
+                'max': 's_veh',
+                'min': 's_veh',
+                'count': 's_veh',
+            },
+            'event_count': {
+                'avg': 'c_evt',
+                'sum': 'c_evt',
+                'max': 'c_evt',
+                'min': 'c_evt',
+                'count': 'c_evt',
+            }
+        }
+        y_field = stored_field_map.get(attr, stored_field_map['speed']).get(agg, 'avg_speed')
         
         conn = get_db_connection()
         if not conn:
             return jsonify({'status': 'error', 'message': 'Database connection failed'}), 500
 
         cursor = conn.cursor(dictionary=True)
-        # Fetch ALL history for this query to calculate cumulative values
+        # Fetch history only; each output_buffer result already contains final aggregate values.
         cursor.execute("""
             SELECT ts, result FROM output_buffer 
             WHERE query_id = %s 
             ORDER BY ts ASC
         """, (query_id,))
         rows = cursor.fetchall()
+
+        if not rows and attr == 'event_count':
+            cursor.execute("""
+                SELECT ts, result FROM output_buffer
+                WHERE query_id LIKE %s
+                ORDER BY ts ASC
+            """, ('%EVT%',))
+            rows = cursor.fetchall()
+
+        if not rows and attr == 'event_count':
+            cursor.execute("""
+                SELECT ts, result FROM output_buffer
+                WHERE result LIKE %s OR result LIKE %s
+                ORDER BY ts ASC
+            """, ('%c_evt%', '%event_type%'))
+            rows = cursor.fetchall()
+
         cursor.close()
         conn.close()
 
-        # Cumulative accumulators
-        c_sum = 0
-        c_count = 0
-        c_max = -1
-        c_min = 9999
-        
         points = []
+        seen_points = set()
         
         for row in rows:
             try:
                 data_list = json.loads(row['result'])
-                tick_found = False
-                tick_s = 0
-                tick_c = 0
-                tick_x = -1
-                tick_n = 9999
-                
-                for item in data_list:
-                    if road_id and item.get('road_id') != road_id: continue
-                    if intersection_id and item.get('intersection_id') != intersection_id: continue
-                    
-                    tick_found = True
-                    if attr == 'speed':
-                        tick_s += float(item.get('s_spd', 0))
-                        tick_x = max(tick_x, float(item.get('x_spd', -1)))
-                        tick_n = min(tick_n, float(item.get('n_spd', 9999)))
-                        tick_c += float(item.get('c_pkt', 0))
-                    elif attr == 'occupancy':
-                        tick_s += float(item.get('s_occ', 0))
-                        tick_x = max(tick_x, float(item.get('x_occ', -1)))
-                        tick_n = min(tick_n, float(item.get('n_occ', 9999)))
-                        tick_c += float(item.get('c_pkt', 0))
-                    elif attr == 'vehicle_count':
-                        val_v = float(item.get('s_veh', 0))
-                        tick_s += val_v
-                        tick_x = max(tick_x, val_v)
-                        tick_n = min(tick_n, val_v)
-                        tick_c += 1 
-                    elif attr == 'event_count':
-                        val_e = float(item.get('c_evt', 0))
-                        tick_s += val_e
-                        tick_x = max(tick_x, val_e)
-                        tick_n = min(tick_n, val_e)
-                        tick_c += 1 
+                if isinstance(data_list, dict):
+                    data_list = [data_list]
+                if not isinstance(data_list, list):
+                    continue
 
-                if tick_found:
-                    # Update global cumulative state
-                    c_sum += tick_s
-                    c_count += tick_c
-                    c_max = max(c_max, tick_x)
-                    c_min = min(c_min, tick_n)
-                    
-                    # Determine the point value based on cumulative state
-                    val = 0
-                    if agg == 'sum': val = c_sum
-                    elif agg == 'max': val = c_max
-                    elif agg == 'min': val = c_min
-                    elif agg == 'count': 
-                        # For vehicle and event counts, 'count' should return the cumulative sum (total count)
-                        if attr == 'vehicle_count' or attr == 'event_count':
-                            val = c_sum
-                        else:
-                            val = c_count
-                    elif agg == 'avg': val = c_sum / c_count if c_count > 0 else 0
-                    
-                    points.append({'ts': row['ts'], 'value': float(val)})
-            except:
+                for item in data_list:
+                    if not isinstance(item, dict):
+                        continue
+                    if road_id and item.get('road_id') != road_id:
+                        continue
+                    if intersection_id and item.get('intersection_id') != intersection_id:
+                        continue
+                    if y_field not in item or item.get(y_field) is None:
+                        continue
+                    value = float(item[y_field])
+                    point_key = (
+                        row['ts'],
+                        value,
+                        item.get('road_id', ''),
+                        item.get('intersection_id', ''),
+                        item.get('event_type', '')
+                    )
+                    if point_key in seen_points:
+                        continue
+                    seen_points.add(point_key)
+                    points.append({'ts': row['ts'], 'value': value})
+            except Exception as e:
+                print(f"[DEBUG] graph parse skipped row at ts={row.get('ts')}: {e}")
                 continue
 
         # Slice to window

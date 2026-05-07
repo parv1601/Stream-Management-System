@@ -117,7 +117,7 @@
             <div class="query-modal-header">
                 <div>
                     <h2 class="modal-title">Query Repository</h2>
-                    <p class="modal-subtitle">Create, edit, and schedule continuous SQL queries.</p>
+                    <p class="modal-subtitle">Create, edit, and schedule configuration-driven stream queries.</p>
                 </div>
                 <button class="modal-close-btn" onclick="closeQueryModal()">Close</button>
             </div>
@@ -139,9 +139,38 @@
                     <label>Description</label>
                     <input type="text" id="new-query-desc" placeholder="Average speed per road">
                 </div>
-                <div class="form-group">
-                    <label>SQL Query</label>
-                    <textarea id="new-query-sql" placeholder="SELECT ..."></textarea>
+                <div class="query-config-builder" id="new-query-builder">
+                    <div class="query-form-grid">
+                        <div class="form-group">
+                            <label>Source Stream</label>
+                            <select data-field="source"></select>
+                        </div>
+                        <div class="form-group">
+                            <label>Filter</label>
+                            <div class="filter-row">
+                                <select data-field="filter-field"></select>
+                                <select data-field="filter-operator">
+                                    <option value="=">=</option>
+                                    <option value="!=">!=</option>
+                                    <option value="<>">&lt;&gt;</option>
+                                    <option value=">">&gt;</option>
+                                    <option value=">=">&gt;=</option>
+                                    <option value="<">&lt;</option>
+                                    <option value="<=">&lt;=</option>
+                                </select>
+                                <input type="text" data-field="filter-value" value="{CURRENT_TICK}">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Group By</label>
+                        <div class="group-by-options" data-field="group-by"></div>
+                    </div>
+                    <div class="aggregation-header">
+                        <label>Aggregations</label>
+                        <button type="button" class="query-action-btn query-save-btn" onclick="addAggregationRow(document.getElementById('new-query-builder'))">Add Aggregation</button>
+                    </div>
+                    <div class="aggregation-list" data-field="aggregations"></div>
                 </div>
                 <button class="btn query-primary-btn" onclick="addNewQuery()">Add Query</button>
             </div>
@@ -198,6 +227,6 @@
         <div id="graph-empty-state" class="query-empty-state">Select attributes and filters to visualize per-second buffer data.</div>
     </div>
 
-    <script src="/script.js?v=7"></script>
+    <script src="/script.js?v=8"></script>
 </body>
 </html>

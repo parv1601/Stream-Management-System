@@ -6,6 +6,14 @@ let updateDataInterval = null;
 let windowSettingsCache = [];
 let graphRefreshInterval = null;
 let activeGraphConfig = null;
+let queryMetadata = {
+    sources: [
+        { name: 'sensor_stream', fields: ['pkt_id', 'intersection_id', 'road_id', 'signal_id', 'vehicle_count', 'avg_speed', 'occupancy', 'ts'] },
+        { name: 'event_stream', fields: ['event_id', 'event_type', 'intersection_id', 'road_id', 'priority', 'ts'] },
+        { name: 'command_stream', fields: ['cmd_id', 'signal_id', 'action', 'duration', 'reason', 'ts'] }
+    ],
+    operations: ['sum', 'count', 'avg', 'min', 'max']
+};
 
 
 function dragStart(ev, type) { draggedType = type; }
@@ -554,6 +562,7 @@ function closeQueryModal() {
 
 async function loadQueries() {
     try {
+        await loadQueryMetadata();
         const response = await fetch('/api/queries');
         const data = await response.json();
         
@@ -563,34 +572,12 @@ async function loadQueries() {
             return;
         }
         
-        queriesList.innerHTML = data.queries.map(q => `
-            <div class="query-card" data-query-id="${escapeHtml(q.query_id)}">
-                <div class="query-card-header">
-                    <span class="query-id-badge">${escapeHtml(q.query_id)}</span>
-                    <div class="query-card-actions">
-                        <button class="query-action-btn query-save-btn" data-action="save">Save</button>
-                        <button class="query-action-btn query-delete-btn" data-action="delete">Delete</button>
-                    </div>
-                </div>
-                <div class="query-meta-row">
-                    <span class="query-meta-pill">Every ${escapeHtml(q.frequency_sec)}s</span>
-                </div>
-                <div class="query-form-grid">
-                    <div class="form-group">
-                        <label>Description</label>
-                        <input type="text" data-field="description" value="${escapeHtml(q.description || '')}" placeholder="No description">
-                    </div>
-                    <div class="form-group">
-                        <label>Frequency</label>
-                        <input type="number" min="1" data-field="frequency_sec" value="${escapeHtml(q.frequency_sec)}">
-                    </div>
-                </div>
-                <div class="form-group">
-                    <label>SQL Query</label>
-                    <textarea data-field="query_sql">${escapeHtml(q.query_sql)}</textarea>
-                </div>
-            </div>
-        `).join('');
+        queriesList.innerHTML = data.queries.map(q => renderQueryCard(q)).join('');
+
+        queriesList.querySelectorAll('.query-config-builder').forEach(builder => {
+            const config = JSON.parse(builder.dataset.config || '{}');
+            hydrateQueryBuilder(builder, config);
+        });
 
         queriesList.querySelectorAll('[data-action="save"]').forEach(btn => {
             btn.addEventListener('click', () => updateQuery(btn.closest('.query-card').dataset.queryId));
@@ -604,15 +591,187 @@ async function loadQueries() {
     }
 }
 
+async function loadQueryMetadata() {
+    try {
+        const response = await fetch('/api/queries/metadata');
+        if (response.ok) {
+            queryMetadata = await response.json();
+        }
+        const newBuilder = document.getElementById('new-query-builder');
+        if (newBuilder && !newBuilder.dataset.ready) {
+            hydrateQueryBuilder(newBuilder, defaultQueryConfig());
+            newBuilder.dataset.ready = 'true';
+        }
+    } catch (err) {
+        console.error('[loadQueryMetadata] Error:', err);
+    }
+}
+
+function defaultQueryConfig() {
+    return {
+        source: 'sensor_stream',
+        filter: { field: 'ts', operator: '=', value: '{CURRENT_TICK}' },
+        group_by: ['road_id', 'intersection_id'],
+        aggregations: [
+            { name: 'c_pkt', operation: 'count', field: '*' }
+        ]
+    };
+}
+
+function renderQueryCard(q) {
+    const config = q.query_config || defaultQueryConfig();
+    return `
+        <div class="query-card" data-query-id="${escapeHtml(q.query_id)}">
+            <div class="query-card-header">
+                <span class="query-id-badge">${escapeHtml(q.query_id)}</span>
+                <div class="query-card-actions">
+                    <button class="query-action-btn query-save-btn" data-action="save">Save</button>
+                    <button class="query-action-btn query-delete-btn" data-action="delete">Delete</button>
+                </div>
+            </div>
+            <div class="query-meta-row">
+                <span class="query-meta-pill">Every ${escapeHtml(q.frequency_sec)} tick(s)</span>
+                <span class="query-meta-pill">${escapeHtml(config.source || '')}</span>
+            </div>
+            <div class="query-form-grid">
+                <div class="form-group">
+                    <label>Description</label>
+                    <input type="text" data-field="description" value="${escapeHtml(q.description || '')}" placeholder="No description">
+                </div>
+                <div class="form-group">
+                    <label>Frequency</label>
+                    <input type="number" min="1" data-field="frequency_sec" value="${escapeHtml(q.frequency_sec)}">
+                </div>
+            </div>
+            <div class="query-config-builder" data-config="${escapeHtml(JSON.stringify(config))}">
+                <div class="query-form-grid">
+                    <div class="form-group">
+                        <label>Source Stream</label>
+                        <select data-field="source"></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Filter</label>
+                        <div class="filter-row">
+                            <select data-field="filter-field"></select>
+                            <select data-field="filter-operator">
+                                <option value="=">=</option>
+                                <option value="!=">!=</option>
+                                <option value="<>">&lt;&gt;</option>
+                                <option value=">">&gt;</option>
+                                <option value=">=">&gt;=</option>
+                                <option value="<">&lt;</option>
+                                <option value="<=">&lt;=</option>
+                            </select>
+                            <input type="text" data-field="filter-value">
+                        </div>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Group By</label>
+                    <div class="group-by-options" data-field="group-by"></div>
+                </div>
+                <div class="aggregation-header">
+                    <label>Aggregations</label>
+                    <button type="button" class="query-action-btn query-save-btn" onclick="addAggregationRow(this.closest('.query-config-builder'))">Add Aggregation</button>
+                </div>
+                <div class="aggregation-list" data-field="aggregations"></div>
+            </div>
+        </div>
+    `;
+}
+
+function sourceFields(source) {
+    const sourceMeta = queryMetadata.sources.find(item => item.name === source) || queryMetadata.sources[0];
+    return sourceMeta ? sourceMeta.fields : [];
+}
+
+function hydrateQueryBuilder(builder, config) {
+    const sourceSelect = builder.querySelector('[data-field="source"]');
+    sourceSelect.innerHTML = queryMetadata.sources.map(source =>
+        `<option value="${escapeHtml(source.name)}">${escapeHtml(source.name)}</option>`
+    ).join('');
+    sourceSelect.value = config.source || queryMetadata.sources[0].name;
+    sourceSelect.onchange = () => refreshBuilderFields(builder, collectQueryConfig(builder));
+    refreshBuilderFields(builder, config);
+}
+
+function refreshBuilderFields(builder, config) {
+    const source = builder.querySelector('[data-field="source"]').value;
+    const fields = sourceFields(source);
+    const groupBox = builder.querySelector('[data-field="group-by"]');
+    const filterField = builder.querySelector('[data-field="filter-field"]');
+    const filter = Array.isArray(config.filter) ? config.filter[0] : (config.filter || {});
+
+    groupBox.innerHTML = fields.map(field => `
+        <label class="field-check">
+            <input type="checkbox" value="${escapeHtml(field)}" ${(config.group_by || []).includes(field) ? 'checked' : ''}>
+            ${escapeHtml(field)}
+        </label>
+    `).join('');
+
+    filterField.innerHTML = fields.map(field => `<option value="${escapeHtml(field)}">${escapeHtml(field)}</option>`).join('');
+    filterField.value = filter.field || 'ts';
+    builder.querySelector('[data-field="filter-operator"]').value = filter.operator || '=';
+    builder.querySelector('[data-field="filter-value"]').value = filter.value || '{CURRENT_TICK}';
+
+    const list = builder.querySelector('[data-field="aggregations"]');
+    list.innerHTML = '';
+    (config.aggregations || []).forEach(agg => addAggregationRow(builder, agg));
+    if (!list.children.length) {
+        addAggregationRow(builder, { name: 'c_pkt', operation: 'count', field: '*' });
+    }
+}
+
+function addAggregationRow(builder, agg = { name: '', operation: 'count', field: '*' }) {
+    const source = builder.querySelector('[data-field="source"]').value || 'sensor_stream';
+    const fields = ['*', ...sourceFields(source)];
+    const row = document.createElement('div');
+    row.className = 'aggregation-row';
+    row.innerHTML = `
+        <input type="text" data-field="agg-name" placeholder="alias" value="${escapeHtml(agg.name || '')}">
+        <select data-field="agg-operation">
+            ${queryMetadata.operations.map(op => `<option value="${escapeHtml(op)}">${escapeHtml(op.toUpperCase())}</option>`).join('')}
+        </select>
+        <select data-field="agg-field">
+            ${fields.map(field => `<option value="${escapeHtml(field)}">${escapeHtml(field)}</option>`).join('')}
+        </select>
+        <button type="button" class="query-action-btn query-delete-btn" onclick="this.closest('.aggregation-row').remove()">Remove</button>
+    `;
+    row.querySelector('[data-field="agg-operation"]').value = agg.operation || 'count';
+    row.querySelector('[data-field="agg-field"]').value = agg.field || '*';
+    builder.querySelector('[data-field="aggregations"]').appendChild(row);
+}
+
+function collectQueryConfig(builder) {
+    const source = builder.querySelector('[data-field="source"]').value;
+    const groupBy = Array.from(builder.querySelectorAll('[data-field="group-by"] input:checked')).map(input => input.value);
+    const aggregations = Array.from(builder.querySelectorAll('.aggregation-row')).map(row => ({
+        name: row.querySelector('[data-field="agg-name"]').value.trim(),
+        operation: row.querySelector('[data-field="agg-operation"]').value,
+        field: row.querySelector('[data-field="agg-field"]').value
+    })).filter(agg => agg.name);
+
+    return {
+        source,
+        filter: {
+            field: builder.querySelector('[data-field="filter-field"]').value,
+            operator: builder.querySelector('[data-field="filter-operator"]').value,
+            value: builder.querySelector('[data-field="filter-value"]').value.trim() || '{CURRENT_TICK}'
+        },
+        group_by: groupBy,
+        aggregations
+    };
+}
+
 async function addNewQuery() {
     try {
         const queryId = document.getElementById('new-query-id').value.trim();
         const description = document.getElementById('new-query-desc').value.trim();
-        const querySql = document.getElementById('new-query-sql').value.trim();
         const frequencySec = parseInt(document.getElementById('new-query-freq').value) || 30;
+        const queryConfig = collectQueryConfig(document.getElementById('new-query-builder'));
         
-        if (!queryId || !querySql) {
-            alert('Query ID and SQL are required!');
+        if (!queryId || !queryConfig.aggregations.length) {
+            alert('Query ID and at least one aggregation are required!');
             return;
         }
         
@@ -622,7 +781,7 @@ async function addNewQuery() {
             body: JSON.stringify({
                 query_id: queryId,
                 description: description,
-                query_sql: querySql,
+                query_config: queryConfig,
                 frequency_sec: frequencySec
             })
         });
@@ -634,8 +793,8 @@ async function addNewQuery() {
             // Clear form
             document.getElementById('new-query-id').value = '';
             document.getElementById('new-query-desc').value = '';
-            document.getElementById('new-query-sql').value = '';
             document.getElementById('new-query-freq').value = '30';
+            hydrateQueryBuilder(document.getElementById('new-query-builder'), defaultQueryConfig());
             // Reload queries list
             loadQueries();
         } else {
@@ -653,11 +812,11 @@ async function updateQuery(queryId) {
     if (!card) return;
 
     const description = card.querySelector('[data-field="description"]').value.trim();
-    const querySql = card.querySelector('[data-field="query_sql"]').value.trim();
     const frequencySec = parseInt(card.querySelector('[data-field="frequency_sec"]').value, 10);
+    const queryConfig = collectQueryConfig(card.querySelector('.query-config-builder'));
 
-    if (!querySql) {
-        alert('SQL query is required!');
+    if (!queryConfig.aggregations.length) {
+        alert('At least one aggregation is required!');
         return;
     }
     if (!Number.isFinite(frequencySec) || frequencySec <= 0) {
@@ -671,7 +830,7 @@ async function updateQuery(queryId) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 description: description,
-                query_sql: querySql,
+                query_config: queryConfig,
                 frequency_sec: frequencySec
             })
         });
@@ -882,6 +1041,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     
     if (typeof init === 'function') init(); 
+    loadQueryMetadata();
     loadSensors();
     updateActiveSensorsConf();
     drawConnections();

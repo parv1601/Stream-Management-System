@@ -1,1 +1,4 @@
 myenv
+.agents
+.codex
+__pycache__

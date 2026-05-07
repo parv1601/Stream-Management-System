@@ -23,3 +23,12 @@ CREATE TABLE IF NOT EXISTS summary_event_counts (
     last_updated_tick INT,
     PRIMARY KEY (road_id, intersection_id, event_type)
 );
+
+CREATE TABLE IF NOT EXISTS summary_updater_state (
+    id INT PRIMARY KEY,
+    last_processed_buffer_id INT DEFAULT 0
+);
+
+INSERT INTO summary_updater_state (id, last_processed_buffer_id)
+VALUES (1, 0)
+ON DUPLICATE KEY UPDATE last_processed_buffer_id = last_processed_buffer_id;

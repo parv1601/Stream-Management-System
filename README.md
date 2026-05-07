@@ -64,6 +64,29 @@ Visit `http://127.0.0.1:5000` to start the simulation.
 - **`input_generator.py`**: Simulates traffic hardware by dumping XML bursts into the `data/` folder.
 - **`input_monitor.py`**: Parses incoming XML, validates against XSD schemas, and injects data into the stream tables while synchronizing the system clock.
 - **`query_processor.py`**: The engine that executes high-frequency SQL queries from the repository and stores results in the `output_buffer`.
+- **`query_builder.py`**: Converts structured JSON query configurations from `query_repository.query_config` into parameterized SQL at runtime.
 - **`summary_updater.py`**: A background service that materializes granular buffer results into permanent summary tables every 20 ticks.
 - **`database/summary_tables.sql`**: Defines the schema for long-term incremental aggregation.
 - **`frontend/`**: Interactive dashboard for real-time visualization, graph building, and system control.
+
+## 4. Configuration-Based Queries
+
+Continuous queries are stored as JSON configs instead of raw SQL. A query config declares the source stream, tick filter, group-by fields, and aggregate aliases. `query_processor.py` passes the config to `query_builder.py`, executes the generated SQL for the current tick, merges those rows with the latest prior result for the same query, and writes cumulative seen-so-far JSON results to `output_buffer`.
+
+For example, an emergency count query stores the total emergency count seen so far. If the previous output count is `2` and the current tick has one new emergency event, the next `output_buffer` row stores `3`. The same cumulative behavior applies to `sum`, `count`, `max`, `min`, and `avg`.
+
+Example:
+```json
+{
+  "query_id": "IS-OCC-PKT",
+  "source": "sensor_stream",
+  "filter": { "field": "ts", "operator": "=", "value": "{CURRENT_TICK}" },
+  "group_by": ["intersection_id"],
+  "aggregations": [
+    { "name": "s_occ", "operation": "sum", "field": "occupancy" },
+    { "name": "c_pkt", "operation": "count", "field": "*" }
+  ]
+}
+```
+
+The formal schema is in `docs/query_config_schema.json`, and converted examples are in `docs/example_queries.json`.
